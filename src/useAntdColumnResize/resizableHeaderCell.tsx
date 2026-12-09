@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import type { ResizeCallbackData } from 'react-resizable';
 import useMergedState from './hooks/useMergedState';
 import { ResizableHeaderCellProps } from './types';
@@ -29,6 +29,14 @@ const ResizableHeaderCell = (props: ResizableHeaderCellProps): JSX.Element => {
   // 先使用useMergedState
   const [interWidth, setInterWidth] = useMergedState(width);
   const [isResizing, setIsResizing] = useState(false);
+  // 拉伸补偿偏移：容器宽大于列宽总和时（如 fill 表格带 min-width:100%），浏览器会按比例拉伸列，
+  // 实际 th 边界大于声明宽，按下瞬间把手会从真实边界跳到声明宽位置（向左偏移）。
+  // 拖拽基准与增量链路（interWidth、Resizable 的 props.width + 逐事件 dx 递推）一律不动，
+  // 仅在拖拽期间把纯装饰的竖线元素平移「实测宽 - 声明宽」差值对齐真实边界；
+  // 平移 box/handle 本身会干扰 Resizable 每事件读 handle rect 的基准，不可采用。
+  // 未发生拉伸时偏移为 0，对现有行为零影响。
+  const thRef = useRef<HTMLTableCellElement>(null);
+  const resizeOffsetRef = useRef(0);
 
   useEffect(() => {
     setInterWidth(width);
@@ -79,6 +87,10 @@ const ResizableHeaderCell = (props: ResizableHeaderCellProps): JSX.Element => {
 
   const onResizeStart = (_: any, data: ResizeCallbackData) => {
     const startWidth = diffWidth(data?.size?.width);
+    // 把手起点对齐真实列边界：差值仅用于拖拽期间平移竖线，不参与宽度递推
+    const measured =
+      thRef.current?.getBoundingClientRect().width ?? startWidth;
+    resizeOffsetRef.current = measured - startWidth;
     toggleColumnResizeStyles(true);
     setIsResizing(true);
     setInterWidth(startWidth);
@@ -92,6 +104,7 @@ const ResizableHeaderCell = (props: ResizableHeaderCellProps): JSX.Element => {
   const onResizeStop = () => {
     toggleColumnResizeStyles(false);
     setIsResizing(false);
+    resizeOffsetRef.current = 0;
     if (interWidth === width) return;
     const nowWidth = diffWidth(interWidth);
     nowWidth !== interWidth && setInterWidth(nowWidth);
@@ -100,6 +113,7 @@ const ResizableHeaderCell = (props: ResizableHeaderCellProps): JSX.Element => {
 
   return (
     <th
+      ref={thRef}
       scope={scope}
       colSpan={colSpan}
       rowSpan={rowSpan}
@@ -118,7 +132,14 @@ const ResizableHeaderCell = (props: ResizableHeaderCellProps): JSX.Element => {
         maxConstraints={[maxWidth, 50]}
         handle={
           <div className="resizable-handler" >
-            <div className="resizable-line" />
+            <div
+              className="resizable-line"
+              style={
+                isResizing && resizeOffsetRef.current
+                  ? { transform: `translateX(${resizeOffsetRef.current}px)` }
+                  : undefined
+              }
+            />
           </div>
         }
         draggableOpts={{ enableUserSelectHack: false }}
